@@ -1,0 +1,15 @@
+﻿@page "/"
+
+<PageTitle>Agendamiento</PageTitle>
+
+<h1 class="h3">Agendamiento de citas</h1>
+<p class="text-secondary">Reservas en línea para barberías, peluquerías y centros de estética.</p>
+
+<AuthorizeView>
+    <Authorized>
+        <a class="btn btn-primary" href="panel">Ir al panel</a>
+    </Authorized>
+    <NotAuthorized>
+        <a class="btn btn-primary" href="Account/Login">Iniciar sesión</a>
+    </NotAuthorized>
+</AuthorizeView>

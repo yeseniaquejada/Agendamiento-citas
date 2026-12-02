@@ -1,0 +1,130 @@
+@page "/panel"
+@using Agendamiento.Application.Abstractions
+@using Agendamiento.Domain.Enums
+@using Agendamiento.Domain.ValueObjects
+@using Agendamiento.Infrastructure.Identity
+@using Agendamiento.Infrastructure.Persistence
+@using Agendamiento.Web.Tenancy
+@using Microsoft.AspNetCore.Authorization
+@using Microsoft.EntityFrameworkCore
+@attribute [Authorize(Policy = Policies.Panel)]
+@inject AppDbContext Db
+@inject ITenantContext Tenant
+@inject ICurrentUser CurrentUser
+@inject TimeProvider Clock
+
+@* Phase 1 smoke page: proves sign-in, roles and the tenant filter. The real panel arrives in phase 2. *@
+
+<PageTitle>Panel</PageTitle>
+
+@if (businessName is null)
+{
+    <p role="status">Cargando…</p>
+}
+else
+{
+    <h1 class="h3">@businessName</h1>
+    <p class="text-secondary">
+        Hola, @fullName. @(isAdmin ? "Ves la agenda de todo el negocio." : "Ves solo tu agenda.")
+    </p>
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card"><div class="card-body">
+                <div class="text-secondary small">Citas hoy</div>
+                <div class="fs-3 fw-semibold">@todayCount</div>
+            </div></div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card"><div class="card-body">
+                <div class="text-secondary small">Próximos 7 días</div>
+                <div class="fs-3 fw-semibold">@weekCount</div>
+            </div></div>
+        </div>
+    </div>
+
+    <h2 class="h5">Próximas citas</h2>
+    @if (upcoming.Count == 0)
+    {
+        <p class="text-secondary">No hay citas próximas.</p>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-sm align-middle">
+                <thead>
+                    <tr><th scope="col">Fecha</th><th scope="col">Hora</th><th scope="col">Cliente</th><th scope="col">Servicio</th><th scope="col">Profesional</th><th scope="col">Estado</th><th scope="col" class="text-end">Precio</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var a in upcoming)
+                    {
+                        <tr>
+                            <td class="text-nowrap">@a.StartsAt.ToString("ddd d MMM")</td>
+                            <td class="text-nowrap">@a.StartsAt.ToString("h:mm tt")</td>
+                            <td>@a.Customer</td>
+                            <td>@a.Service</td>
+                            <td>@a.Professional</td>
+                            <td>@StatusText(a.Status)</td>
+                            <td class="text-end text-nowrap">@(new Money(a.PriceCop))</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    private string? businessName;
+    private string? fullName;
+    private bool isAdmin;
+    private int todayCount;
+    private int weekCount;
+    private List<Row> upcoming = [];
+
+    [CascadingParameter]
+    private Task<AuthenticationState> AuthState { get; set; } = default!;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var user = (await AuthState).User;
+        isAdmin = user.IsInRole(Roles.Admin);
+        fullName = user.FindFirst(AppClaimTypes.FullName)?.Value;
+
+        businessName = await Db.Businesses.Where(b => b.Id == Tenant.BusinessId).Select(b => b.Name).FirstOrDefaultAsync() ?? "";
+
+        var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), Tenant.TimeZone).DateTime);
+        var now = Clock.GetUtcNow();
+
+        // The "Tenant" query filter already limits every query to this business.
+        var query = Db.Appointments.AsNoTracking()
+            .Where(a => a.Status == AppointmentStatus.Pending || a.Status == AppointmentStatus.Confirmed);
+
+        if (!isAdmin)
+        {
+            var userId = CurrentUser.UserId;
+            query = query.Where(a => a.Professional!.UserId == userId);
+        }
+
+        todayCount = await query.CountAsync(a => a.LocalDate == today);
+        weekCount = await query.CountAsync(a => a.LocalDate >= today && a.LocalDate < today.AddDays(7));
+        upcoming = await query
+            .Where(a => a.StartsAt >= now)
+            .OrderBy(a => a.StartsAt)
+            .Take(15)
+            .Select(a => new Row(a.StartsAt, a.Customer!.FullName, a.Service!.Name, a.Professional!.DisplayName, a.Status, a.PriceCop))
+            .ToListAsync();
+    }
+
+    private static string StatusText(AppointmentStatus status) => status switch
+    {
+        AppointmentStatus.Pending => "Pendiente",
+        AppointmentStatus.Confirmed => "Confirmada",
+        AppointmentStatus.Completed => "Completada",
+        AppointmentStatus.Cancelled => "Cancelada",
+        AppointmentStatus.NoShow => "No asistió",
+        _ => status.ToString(),
+    };
+
+    private sealed record Row(DateTimeOffset StartsAt, string Customer, string Service, string Professional, AppointmentStatus Status, decimal PriceCop);
+}
