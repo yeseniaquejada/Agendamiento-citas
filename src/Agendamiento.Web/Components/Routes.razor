@@ -3,7 +3,18 @@
     <Found Context="routeData">
         <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
             <NotAuthorized>
-                <RedirectToLogin />
+                @if (context.User.Identity?.IsAuthenticated == true)
+                {
+                    <div class="empty-state" role="alert">
+                        <h1 class="h4">No tienes acceso a esta sección</h1>
+                        <p>Tu rol no permite ver esta página. Si crees que es un error, habla con el administrador del negocio.</p>
+                        <a class="btn btn-primary" href="panel">Volver a la agenda</a>
+                    </div>
+                }
+                else
+                {
+                    <RedirectToLogin />
+                }
             </NotAuthorized>
         </AuthorizeRouteView>
         <FocusOnNavigate RouteData="routeData" Selector="h1" />

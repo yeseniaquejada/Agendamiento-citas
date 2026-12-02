@@ -43,4 +43,4 @@ public static class BookingErrors
     public static Error Validation(string message) => new("booking.validation", message);
 }
 
-public sealed record BookingConfirmation(long AppointmentId, string Token, DateTimeOffset StartsAt);
+public sealed record BookingConfirmation(long AppointmentId, string Token, DateTimeOffset StartsAt, int ProfessionalId);

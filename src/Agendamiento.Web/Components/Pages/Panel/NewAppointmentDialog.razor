@@ -1,0 +1,219 @@
+@using Agendamiento.Application.Abstractions
+@using Agendamiento.Application.Availability
+@using Agendamiento.Application.Booking
+@using Agendamiento.Application.Customers
+@using Agendamiento.Application.Panel
+@inject AgendaService Agenda
+@inject IAvailabilityService Availability
+@inject CustomerService Customers
+@inject BookAppointmentHandler Booking
+@inject ITenantContext Tenant
+
+<div class="drawer-backdrop" @onclick="OnClose"></div>
+<aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="new-title">
+    <div class="drawer-header">
+        <h2 id="new-title" class="h5 mb-0">Nueva cita</h2>
+        <button type="button" class="btn-close" aria-label="Cerrar" @onclick="OnClose"></button>
+    </div>
+    <div class="drawer-body">
+        <Notice Message="@error" IsError="true" OnClose="() => error = null" />
+
+        <form @onsubmit="SubmitAsync" @onsubmit:preventDefault novalidate>
+            <fieldset class="mb-3">
+                <legend class="h6">Cliente</legend>
+                @if (customerPicked)
+                {
+                    <div class="card p-2 d-flex flex-row justify-content-between align-items-center">
+                        <span><b>@name</b><br /><span class="small">@phone</span></span>
+                        <button type="button" class="btn btn-sm btn-link" @onclick="ClearCustomer">Cambiar</button>
+                    </div>
+                }
+                else
+                {
+                    <label class="form-label small" for="c-search">Buscar por nombre o celular</label>
+                    <input id="c-search" class="form-control" placeholder="Ej. Juan o 300 555" @bind="search" @bind:event="oninput" @bind:after="SearchAsync" autocomplete="off" />
+                    @if (matches.Count > 0)
+                    {
+                        <div class="list-group mt-1">
+                            @foreach (var c in matches)
+                            {
+                                <button type="button" class="list-group-item list-group-item-action" @onclick="() => PickCustomer(c)">
+                                    <b>@c.FullName</b> <span class="small text-muted-2">@c.PhoneE164</span>
+                                </button>
+                            }
+                        </div>
+                    }
+                    <div class="row g-2 mt-1">
+                        <div class="col-12">
+                            <label class="form-label small" for="c-name">Nombre (cliente nuevo)</label>
+                            <input id="c-name" class="form-control" @bind="name" maxlength="120" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small" for="c-phone">Celular</label>
+                            <input id="c-phone" type="tel" class="form-control" @bind="phone" inputmode="tel" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small" for="c-email">Correo (opcional)</label>
+                            <input id="c-email" type="email" class="form-control" @bind="email" maxlength="254" />
+                        </div>
+                    </div>
+                }
+            </fieldset>
+
+            <fieldset class="mb-3">
+                <legend class="h6">Cita</legend>
+                <label class="form-label small" for="n-service">Servicio</label>
+                <select id="n-service" class="form-select mb-2" @bind="serviceId" @bind:after="LoadSlotsAsync">
+                    <option value="0">Elige un servicio</option>
+                    @foreach (var s in services)
+                    {
+                        <option value="@s.Id">@s.Name · @Display.Minutes(s.DurationMinutes) · @(new Money(s.PriceCop))</option>
+                    }
+                </select>
+
+                <label class="form-label small" for="n-pro">Profesional</label>
+                <select id="n-pro" class="form-select mb-2" @bind="professionalId" @bind:after="LoadSlotsAsync" disabled="@(FixedProfessionalId is not null)">
+                    @foreach (var p in ProfessionalsForService)
+                    {
+                        <option value="@p.Id">@p.Name</option>
+                    }
+                </select>
+
+                <label class="form-label small" for="n-date">Fecha</label>
+                <input id="n-date" type="date" class="form-control mb-2" @bind="date" @bind:after="LoadSlotsAsync" />
+
+                <span class="form-label small d-block">Hora</span>
+                @if (serviceId == 0)
+                {
+                    <p class="small text-muted-2">Elige un servicio para ver los horarios libres.</p>
+                }
+                else if (loadingSlots)
+                {
+                    <div class="slot-grid" aria-busy="true">@for (var i = 0; i < 6; i++) { <div class="skeleton" style="height:40px"></div> }</div>
+                }
+                else
+                {
+                    @if (slots.Count == 0)
+                    {
+                        <p class="small text-muted-2">No hay horarios libres en el horario de trabajo. Puedes escribir otra hora.</p>
+                    }
+                    <div class="slot-grid mb-2" role="group" aria-label="Horarios libres">
+                        @foreach (var s in slots)
+                        {
+                            var t = TimeOnly.FromDateTime(s.StartsAt.DateTime);
+                            <button type="button" class="slot @(time == t ? "selected" : "")" aria-pressed="@(time == t)" @onclick="() => time = t">@Display.Time(s.StartsAt)</button>
+                        }
+                    </div>
+                    <label class="form-label small" for="n-time">Otra hora</label>
+                    <input id="n-time" type="time" step="300" class="form-control" @bind="time" />
+                }
+            </fieldset>
+
+            <button type="submit" class="btn btn-primary w-100" disabled="@submitting">@(submitting ? "Guardando…" : "Agendar cita")</button>
+        </form>
+    </div>
+</aside>
+
+@code {
+    [Parameter] public DateOnly DefaultDate { get; set; }
+
+    [Parameter] public int? FixedProfessionalId { get; set; }
+
+    [Parameter] public IReadOnlyList<AgendaResource> Professionals { get; set; } = [];
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    [Parameter] public EventCallback<DateOnly> OnCreated { get; set; }
+
+    private IReadOnlyList<ServiceOption> services = [];
+    private int serviceId;
+    private int professionalId;
+    private DateOnly date;
+    private TimeOnly? time;
+    private IReadOnlyList<AvailableSlot> slots = [];
+    private bool loadingSlots;
+
+    private string search = "";
+    private IReadOnlyList<CustomerRow> matches = [];
+    private bool customerPicked;
+    private string name = "";
+    private string phone = "";
+    private string email = "";
+
+    private bool submitting;
+    private string? error;
+
+    private IEnumerable<AgendaResource> ProfessionalsForService => Professionals
+        .Where(p => p.IsActive && (FixedProfessionalId is null || p.Id == FixedProfessionalId))
+        .Where(p => serviceId == 0 || services.FirstOrDefault(s => s.Id == serviceId)?.ProfessionalIds.Contains(p.Id) == true);
+
+    protected override async Task OnInitializedAsync()
+    {
+        date = DefaultDate;
+        services = await Agenda.GetServicesAsync();
+        professionalId = FixedProfessionalId ?? Professionals.FirstOrDefault(p => p.IsActive)?.Id ?? 0;
+    }
+
+    private async Task LoadSlotsAsync()
+    {
+        if (!ProfessionalsForService.Any(p => p.Id == professionalId))
+        {
+            professionalId = ProfessionalsForService.FirstOrDefault()?.Id ?? 0;
+        }
+
+        time = null;
+        slots = [];
+        if (serviceId == 0 || professionalId == 0)
+        {
+            return;
+        }
+
+        loadingSlots = true;
+        slots = await Availability.GetSlotsAsync(new SlotQuery(Tenant.BusinessId, serviceId, professionalId, date));
+        loadingSlots = false;
+    }
+
+    private async Task SearchAsync()
+    {
+        matches = search.Trim().Length < 2 ? [] : (await Customers.SearchAsync(search, 1, 6)).Items;
+    }
+
+    private void PickCustomer(CustomerRow c)
+    {
+        customerPicked = true;
+        name = c.FullName;
+        phone = c.PhoneE164;
+        email = c.Email ?? "";
+        matches = [];
+    }
+
+    private void ClearCustomer()
+    {
+        customerPicked = false;
+        name = phone = email = search = "";
+    }
+
+    private async Task SubmitAsync()
+    {
+        error = null;
+        if (serviceId == 0 || professionalId == 0 || time is null)
+        {
+            error = "Elige servicio, profesional y hora.";
+            return;
+        }
+
+        submitting = true;
+        var start = new DateTimeOffset(date.ToDateTime(time.Value), Tenant.TimeZone.GetUtcOffset(date.ToDateTime(time.Value)));
+        var result = await Booking.HandleAsync(new BookAppointmentCommand(professionalId, serviceId, start, name, phone, email, AppointmentSource.Panel));
+        submitting = false;
+
+        if (result.IsSuccess)
+        {
+            await OnCreated.InvokeAsync(date);
+        }
+        else
+        {
+            error = result.Error.Message;
+        }
+    }
+}

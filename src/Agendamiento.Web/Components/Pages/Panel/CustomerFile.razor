@@ -1,0 +1,112 @@
+@page "/panel/clientes/{Id:int}"
+@attribute [Authorize(Policy = Tenancy.Policies.Panel)]
+@rendermode InteractiveServer
+@using Agendamiento.Application.Customers
+@inject CustomerService Service
+
+<PageTitle>Cliente</PageTitle>
+
+@if (loaded && customer is null)
+{
+    <div class="empty-state"><h1 class="h4">Cliente no encontrado</h1><a href="panel/clientes">Volver a clientes</a></div>
+}
+else if (customer is null)
+{
+    <div class="skeleton" style="height:300px" aria-busy="true"></div>
+}
+else
+{
+    <div class="page-header">
+        <div>
+            <a href="panel/clientes" class="small">← Clientes</a>
+            <h1>@customer.FullName</h1>
+        </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+        <Stat Label="Atendidas" Value="@customer.Completed.ToString(Display.Culture)" />
+        <Stat Label="Inasistencias" Value="@customer.NoShows.ToString(Display.Culture)" />
+        <Stat Label="Canceladas" Value="@customer.Cancelled.ToString(Display.Culture)" />
+        <Stat Label="Total pagado" Value="@(new Money(customer.SpentCop).ToString())" />
+    </div>
+
+    <div class="row g-4">
+        <div class="col-lg-4">
+            <div class="card p-3">
+                <h2 class="h6">Datos</h2>
+                <Notice Message="@message" IsError="@isError" OnClose="() => message = null" />
+                <p class="mb-2"><span class="text-muted-2 small d-block">Celular</span><a href="tel:@customer.PhoneE164">@customer.PhoneE164</a></p>
+                <label class="form-label small" for="cd-name">Nombre</label>
+                <input id="cd-name" class="form-control mb-2" @bind="name" maxlength="120" />
+                <label class="form-label small" for="cd-email">Correo</label>
+                <input id="cd-email" type="email" class="form-control mb-2" @bind="email" maxlength="254" />
+                <label class="form-label small" for="cd-notes">Notas internas</label>
+                <textarea id="cd-notes" class="form-control mb-2" rows="4" @bind="notes" maxlength="1000"></textarea>
+                <button class="btn btn-primary" disabled="@saving" @onclick="SaveAsync">@(saving ? "Guardando…" : "Guardar")</button>
+            </div>
+        </div>
+        <div class="col-lg-8">
+            <div class="card">
+                <h2 class="h6 p-3 mb-0">Historial de citas</h2>
+                @if (customer.History.Count == 0)
+                {
+                    <p class="px-3 text-muted-2">Sin citas.</p>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table align-middle mb-0">
+                            <thead><tr><th scope="col">Fecha</th><th scope="col">Servicio</th><th scope="col">Profesional</th><th scope="col">Estado</th><th scope="col" class="text-end">Valor</th></tr></thead>
+                            <tbody>
+                                @foreach (var a in customer.History)
+                                {
+                                    <tr>
+                                        <td class="text-nowrap">@a.StartsAt.ToString("d MMM yyyy h:mm tt", Display.Culture)</td>
+                                        <td>@a.ServiceName</td>
+                                        <td>@a.ProfessionalName</td>
+                                        <td><StatusBadge Status="a.Status" /></td>
+                                        <td class="text-end text-nowrap">@(new Money(a.PriceCop))</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+
+    private CustomerDetail? customer;
+    private bool loaded;
+    private string name = "";
+    private string email = "";
+    private string notes = "";
+    private bool saving;
+    private string? message;
+    private bool isError;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        customer = await Service.GetAsync(Id);
+        loaded = true;
+        if (customer is not null)
+        {
+            name = customer.FullName;
+            email = customer.Email ?? "";
+            notes = customer.Notes ?? "";
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        var result = await Service.UpdateAsync(Id, new CustomerInput(name, email, notes));
+        saving = false;
+        isError = result.IsFailure;
+        message = result.IsSuccess ? "Datos guardados." : result.Error.Message;
+    }
+}

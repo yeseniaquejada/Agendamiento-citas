@@ -1,0 +1,113 @@
+@page "/panel/configuracion"
+@attribute [Authorize(Policy = Tenancy.Policies.AdminOnly)]
+@rendermode InteractiveServer
+@using Agendamiento.Application.Catalog
+@inject CatalogService Catalog
+@inject NavigationManager Navigation
+
+<PageTitle>Negocio</PageTitle>
+
+<div class="page-header"><h1>Ajustes del negocio</h1></div>
+
+@if (form is null)
+{
+    <div class="skeleton" style="height:400px" aria-busy="true"></div>
+}
+else
+{
+    <div class="card p-3 mb-4">
+        <h2 class="h6">Enlace de reservas</h2>
+        <p class="small text-muted-2 mb-2">Compártelo en WhatsApp, Instagram o Google. Cualquiera puede reservar desde el celular.</p>
+        <a href="@publicUrl" target="_blank" rel="noopener" class="fw-semibold text-break">@publicUrl</a>
+    </div>
+
+    <Notice Message="@message" IsError="@isError" OnClose="() => message = null" />
+
+    <form class="card p-3" @onsubmit="SaveAsync" @onsubmit:preventDefault novalidate style="max-width:720px">
+        <div class="row g-3">
+            <div class="col-12"><label class="form-label" for="b-name">Nombre</label><input id="b-name" class="form-control" @bind="form.Name" maxlength="120" /></div>
+            <div class="col-md-6"><label class="form-label" for="b-phone">Teléfono</label><input id="b-phone" class="form-control" @bind="form.Phone" maxlength="16" /></div>
+            <div class="col-md-6"><label class="form-label" for="b-email">Correo</label><input id="b-email" type="email" class="form-control" @bind="form.Email" maxlength="254" /></div>
+
+            <div class="col-md-6">
+                <label class="form-label" for="b-interval">Intervalo entre horarios</label>
+                <select id="b-interval" class="form-select" @bind="form.SlotIntervalMinutes">
+                    @foreach (var m in new[] { 5, 10, 15, 20, 30, 60 })
+                    {
+                        <option value="@m">Cada @m minutos</option>
+                    }
+                </select>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="b-buffer">Margen entre citas (min)</label>
+                <input id="b-buffer" type="number" min="0" max="120" step="5" class="form-control" @bind="form.BufferMinutes" aria-describedby="b-buffer-help" />
+                <div id="b-buffer-help" class="form-text">Tiempo libre después de cada cita para limpiar o preparar.</div>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="b-min">Aviso mínimo para reservar (min)</label>
+                <input id="b-min" type="number" min="0" step="15" class="form-control" @bind="form.MinBookingNoticeMinutes" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="b-max">Se puede reservar hasta (días)</label>
+                <input id="b-max" type="number" min="1" max="365" class="form-control" @bind="form.MaxAdvanceDays" />
+            </div>
+            <div class="col-md-6">
+                <label class="form-label" for="b-cancel">Cancelar o cambiar hasta (min antes)</label>
+                <input id="b-cancel" type="number" min="0" step="15" class="form-control" @bind="form.CancellationNoticeMinutes" />
+            </div>
+            <div class="col-12">
+                <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="b-hol" @bind="form.OpensOnHolidays" /><label class="form-check-label" for="b-hol">Abrimos los festivos</label></div>
+                <div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="b-appr" @bind="form.RequiresApproval" /><label class="form-check-label" for="b-appr">Las reservas en línea quedan pendientes hasta que las confirmemos</label></div>
+            </div>
+        </div>
+        <button type="submit" class="btn btn-primary mt-3" disabled="@saving">@(saving ? "Guardando…" : "Guardar cambios")</button>
+    </form>
+}
+
+@code {
+    private Form? form;
+    private string publicUrl = "";
+    private bool saving;
+    private string? message;
+    private bool isError;
+
+    private sealed class Form
+    {
+        public string Name { get; set; } = "";
+        public string? Phone { get; set; }
+        public string? Email { get; set; }
+        public int BufferMinutes { get; set; }
+        public int SlotIntervalMinutes { get; set; }
+        public int CancellationNoticeMinutes { get; set; }
+        public int MinBookingNoticeMinutes { get; set; }
+        public int MaxAdvanceDays { get; set; }
+        public bool OpensOnHolidays { get; set; }
+        public bool RequiresApproval { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        var s = await Catalog.GetSettingsAsync();
+        publicUrl = Navigation.ToAbsoluteUri($"reservar/{await Catalog.GetSlugAsync()}").ToString();
+        if (s is not null)
+        {
+            form = new Form
+            {
+                Name = s.Name, Phone = s.Phone, Email = s.Email, BufferMinutes = s.BufferMinutes, SlotIntervalMinutes = s.SlotIntervalMinutes,
+                CancellationNoticeMinutes = s.CancellationNoticeMinutes, MinBookingNoticeMinutes = s.MinBookingNoticeMinutes,
+                MaxAdvanceDays = s.MaxAdvanceDays, OpensOnHolidays = s.OpensOnHolidays, RequiresApproval = s.RequiresApproval,
+            };
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        var f = form!;
+        var result = await Catalog.SaveSettingsAsync(new BusinessSettingsInput(f.Name, f.Phone, f.Email, f.BufferMinutes, f.SlotIntervalMinutes,
+            f.CancellationNoticeMinutes, f.MinBookingNoticeMinutes, f.MaxAdvanceDays, f.OpensOnHolidays, f.RequiresApproval));
+        saving = false;
+        isError = result.IsFailure;
+        message = result.IsSuccess ? "Cambios guardados." : result.Error.Message;
+    }
+}

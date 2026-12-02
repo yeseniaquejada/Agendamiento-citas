@@ -1,0 +1,9 @@
+@using Agendamiento.Application.Common
+@using Agendamiento.Domain.Enums
+
+<span class="badge-status st-@((int)Status)">@Display.Status(Status)</span>
+
+@code {
+    [Parameter, EditorRequired]
+    public AppointmentStatus Status { get; set; }
+}

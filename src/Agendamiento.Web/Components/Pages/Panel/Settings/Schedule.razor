@@ -1,0 +1,105 @@
+@page "/panel/configuracion/profesionales/{ProfessionalId:int}/horario"
+@attribute [Authorize(Policy = Tenancy.Policies.AdminOnly)]
+@rendermode InteractiveServer
+@using Agendamiento.Application.Availability
+@using Agendamiento.Application.Catalog
+@inject CatalogService Catalog
+
+<PageTitle>Horario</PageTitle>
+
+<div class="page-header">
+    <div>
+        <a href="panel/configuracion/profesionales" class="small">← Profesionales</a>
+        <h1>Horario de @name</h1>
+    </div>
+    <button class="btn btn-primary" disabled="@(saving || !loaded)" @onclick="SaveAsync">@(saving ? "Guardando…" : "Guardar horario")</button>
+</div>
+
+<Notice Message="@message" IsError="@isError" OnClose="() => message = null" />
+<p class="text-muted-2 small">Puedes poner varias franjas por día (jornada partida). Los descansos deben quedar dentro de una franja. Cambiar el horario no mueve las citas ya agendadas.</p>
+
+@if (!loaded)
+{
+    <div class="skeleton" style="height:400px" aria-busy="true"></div>
+}
+else
+{
+    <div class="card">
+        <ul class="list-group list-group-flush">
+            @foreach (var day in Week)
+            {
+                <li class="list-group-item py-3">
+                    <div class="row g-2 align-items-start">
+                        <div class="col-md-2 fw-semibold text-capitalize pt-1">@Display.Culture.DateTimeFormat.GetDayName(day)</div>
+                        <div class="col-md-5">
+                            <div class="small text-muted-2 mb-1">Trabaja</div>
+                            @foreach (var w in working.Where(w => w.Day == day))
+                            {
+                                <WindowRow Window="w" Kind="trabajo" OnRemove="() => working.Remove(w)" />
+                            }
+                            <button class="btn btn-sm btn-link px-0" @onclick="() => working.Add(new Row(day, new TimeOnly(9, 0), new TimeOnly(18, 0)))">+ Franja</button>
+                        </div>
+                        <div class="col-md-5">
+                            <div class="small text-muted-2 mb-1">Descansos</div>
+                            @foreach (var b in breaks.Where(b => b.Day == day))
+                            {
+                                <WindowRow Window="b" Kind="descanso" OnRemove="() => breaks.Remove(b)" />
+                            }
+                            <button class="btn btn-sm btn-link px-0" disabled="@(!working.Any(w => w.Day == day))" @onclick="() => breaks.Add(new Row(day, new TimeOnly(12, 30), new TimeOnly(13, 30)))">+ Descanso</button>
+                        </div>
+                    </div>
+                </li>
+            }
+        </ul>
+    </div>
+}
+
+@code {
+    [Parameter] public int ProfessionalId { get; set; }
+
+    private static readonly DayOfWeek[] Week =
+        [DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday, DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday];
+
+    private List<Row> working = [];
+    private List<Row> breaks = [];
+    private string name = "";
+    private bool loaded;
+    private bool saving;
+    private string? message;
+    private bool isError;
+
+    public sealed class Row(DayOfWeek day, TimeOnly start, TimeOnly end)
+    {
+        public DayOfWeek Day { get; } = day;
+        public TimeOnly Start { get; set; } = start;
+        public TimeOnly End { get; set; } = end;
+    }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        name = (await Catalog.GetProfessionalsAsync()).FirstOrDefault(p => p.Id == ProfessionalId)?.DisplayName ?? "";
+        var schedule = await Catalog.GetScheduleAsync(ProfessionalId);
+        if (schedule is null)
+        {
+            isError = true;
+            message = "No encontramos este profesional.";
+            return;
+        }
+
+        working = schedule.WorkingHours.Select(w => new Row(w.Day, w.Start, w.End)).ToList();
+        breaks = schedule.Breaks.Select(b => new Row(b.Day, b.Start, b.End)).ToList();
+        loaded = true;
+    }
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        var input = new ScheduleInput(
+            working.Select(w => new WeeklyWindow(w.Day, w.Start, w.End)).ToList(),
+            breaks.Select(b => new WeeklyWindow(b.Day, b.Start, b.End)).ToList());
+        var result = await Catalog.SaveScheduleAsync(ProfessionalId, input);
+        saving = false;
+        isError = result.IsFailure;
+        message = result.IsSuccess ? "Horario guardado." : result.Error.Message;
+    }
+}

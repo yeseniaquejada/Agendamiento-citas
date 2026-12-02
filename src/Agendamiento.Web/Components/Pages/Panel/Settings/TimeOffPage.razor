@@ -1,0 +1,112 @@
+@page "/panel/configuracion/bloqueos"
+@attribute [Authorize(Policy = Tenancy.Policies.AdminOnly)]
+@rendermode InteractiveServer
+@using Agendamiento.Application.Abstractions
+@using Agendamiento.Application.Catalog
+@inject CatalogService Catalog
+@inject ITenantContext Tenant
+@inject TimeProvider Clock
+
+<PageTitle>Días bloqueados</PageTitle>
+
+<div class="page-header"><h1>Días bloqueados</h1></div>
+<p class="text-muted-2 small">Vacaciones, citas médicas o días en que el negocio cierra. En esos rangos no se ofrecen horarios. Las citas ya agendadas no se cancelan solas.</p>
+
+<Notice Message="@message" IsError="@isError" OnClose="() => message = null" />
+
+<div class="row g-4">
+    <div class="col-lg-4">
+        <form class="card p-3" @onsubmit="AddAsync" @onsubmit:preventDefault novalidate>
+            <h2 class="h6">Nuevo bloqueo</h2>
+            <label class="form-label small" for="t-who">¿A quién?</label>
+            <select id="t-who" class="form-select mb-2" @bind="professionalId">
+                <option value="0">Todo el negocio</option>
+                @foreach (var p in professionals)
+                {
+                    <option value="@p.Id">@p.DisplayName</option>
+                }
+            </select>
+            <div class="row g-2">
+                <div class="col-7"><label class="form-label small" for="t-sd">Desde</label><input id="t-sd" type="date" class="form-control" @bind="startDate" /></div>
+                <div class="col-5"><label class="form-label small" for="t-st">Hora</label><input id="t-st" type="time" class="form-control" @bind="startTime" /></div>
+                <div class="col-7"><label class="form-label small" for="t-ed">Hasta</label><input id="t-ed" type="date" class="form-control" @bind="endDate" /></div>
+                <div class="col-5"><label class="form-label small" for="t-et">Hora</label><input id="t-et" type="time" class="form-control" @bind="endTime" /></div>
+            </div>
+            <label class="form-label small mt-2" for="t-reason">Motivo (opcional)</label>
+            <input id="t-reason" class="form-control mb-3" @bind="reason" maxlength="200" />
+            <button class="btn btn-primary" type="submit" disabled="@saving">Bloquear</button>
+        </form>
+    </div>
+    <div class="col-lg-8">
+        <div class="card">
+            @if (rows is null)
+            {
+                <div class="skeleton m-3" style="height:120px"></div>
+            }
+            else if (rows.Count == 0)
+            {
+                <div class="empty-state"><p class="mb-0">No hay bloqueos próximos.</p></div>
+            }
+            else
+            {
+                <ul class="list-group list-group-flush">
+                    @foreach (var r in rows)
+                    {
+                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                            <span>
+                                <b>@(r.ProfessionalName ?? "Todo el negocio")</b> · @r.StartsAt.ToString("d MMM h:mm tt", Display.Culture) → @r.EndsAt.ToString("d MMM h:mm tt", Display.Culture)
+                                @if (!string.IsNullOrEmpty(r.Reason)) { <span class="text-muted-2"> · @r.Reason</span> }
+                            </span>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteAsync(r.Id)">Quitar</button>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private IReadOnlyList<TimeOffRow>? rows;
+    private IReadOnlyList<ProfessionalRow> professionals = [];
+    private int professionalId;
+    private DateOnly startDate;
+    private DateOnly endDate;
+    private TimeOnly startTime = new(0, 0);
+    private TimeOnly endTime = new(23, 59);
+    private string reason = "";
+    private bool saving;
+    private string? message;
+    private bool isError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        startDate = endDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), Tenant.TimeZone).DateTime);
+        professionals = (await Catalog.GetProfessionalsAsync()).Where(p => p.IsActive).ToList();
+        rows = await Catalog.GetUpcomingTimeOffAsync();
+    }
+
+    private async Task AddAsync()
+    {
+        saving = true;
+        var start = startDate.ToDateTime(startTime);
+        var end = endDate.ToDateTime(endTime);
+        var result = await Catalog.AddTimeOffAsync(new TimeOffInput(
+            professionalId == 0 ? null : professionalId,
+            new DateTimeOffset(start, Tenant.TimeZone.GetUtcOffset(start)),
+            new DateTimeOffset(end, Tenant.TimeZone.GetUtcOffset(end)),
+            reason));
+        saving = false;
+        isError = result.IsFailure;
+        message = result.IsSuccess ? "Bloqueo guardado." : result.Error.Message;
+        rows = await Catalog.GetUpcomingTimeOffAsync();
+    }
+
+    private async Task DeleteAsync(int id)
+    {
+        var result = await Catalog.DeleteTimeOffAsync(id);
+        isError = result.IsFailure;
+        message = result.IsSuccess ? "Bloqueo quitado." : result.Error.Message;
+        rows = await Catalog.GetUpcomingTimeOffAsync();
+    }
+}

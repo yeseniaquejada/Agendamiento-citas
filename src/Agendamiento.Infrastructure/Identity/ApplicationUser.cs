@@ -29,4 +29,7 @@ public static class AppClaimTypes
     public const string BusinessTimeZone = "business_tz";
 
     public const string FullName = "full_name";
+
+    /// <summary>Professional linked to the user. Professionals only see their own agenda.</summary>
+    public const string ProfessionalId = "professional_id";
 }

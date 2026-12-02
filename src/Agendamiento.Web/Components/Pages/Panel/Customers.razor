@@ -1,0 +1,70 @@
+@page "/panel/clientes"
+@attribute [Authorize(Policy = Tenancy.Policies.Panel)]
+@rendermode InteractiveServer
+@using Agendamiento.Application.Customers
+@inject CustomerService Service
+
+<PageTitle>Clientes</PageTitle>
+
+<div class="page-header">
+    <h1>Clientes</h1>
+</div>
+
+<div class="mb-3" style="max-width:420px">
+    <label class="visually-hidden" for="q">Buscar cliente</label>
+    <input id="q" type="search" class="form-control" placeholder="Buscar por nombre, celular o correo" @bind="term" @bind:event="oninput" @bind:after="SearchAsync" />
+</div>
+
+@if (result is null)
+{
+    <div class="skeleton" style="height:300px" aria-busy="true"></div>
+}
+else if (result.Total == 0)
+{
+    <div class="empty-state card"><p class="mb-0">@(string.IsNullOrWhiteSpace(term) ? "Todavía no hay clientes. Aparecen solos con la primera reserva." : "No encontramos clientes con esa búsqueda.")</p></div>
+}
+else
+{
+    <div class="card">
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr><th scope="col">Nombre</th><th scope="col">Celular</th><th scope="col" class="text-end">Citas</th><th scope="col" class="text-end">Inasistencias</th><th scope="col">Última visita</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var c in result.Items)
+                    {
+                        <tr>
+                            <td><a href="panel/clientes/@c.Id" class="fw-semibold">@c.FullName</a></td>
+                            <td class="text-nowrap">@c.PhoneE164</td>
+                            <td class="text-end">@c.Appointments</td>
+                            <td class="text-end">@if (c.NoShows > 0) { <span class="badge-status st-4">@c.NoShows</span> } else { <span>0</span> }</td>
+                            <td class="text-nowrap">@(c.LastVisit is { } v ? v.ToString("d MMM yyyy", Display.Culture) : "—")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+    <nav class="d-flex justify-content-between align-items-center mt-3" aria-label="Páginas">
+        <span class="small text-muted-2">@result.Total clientes · página @result.Page de @result.Pages</span>
+        <div class="btn-group">
+            <button class="btn btn-sm btn-outline-secondary" disabled="@(page <= 1)" @onclick="() => GoAsync(page - 1)">Anterior</button>
+            <button class="btn btn-sm btn-outline-secondary" disabled="@(page >= result.Pages)" @onclick="() => GoAsync(page + 1)">Siguiente</button>
+        </div>
+    </nav>
+}
+
+@code {
+    private string term = "";
+    private int page = 1;
+    private PagedResult<CustomerRow>? result;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private Task SearchAsync() { page = 1; return LoadAsync(); }
+
+    private Task GoAsync(int p) { page = p; return LoadAsync(); }
+
+    private async Task LoadAsync() => result = await Service.SearchAsync(term, page);
+}

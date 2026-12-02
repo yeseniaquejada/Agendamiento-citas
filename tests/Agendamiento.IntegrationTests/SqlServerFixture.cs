@@ -81,29 +81,36 @@ public sealed class SqlServerFixture : IAsyncLifetime
     }
 
     /// <summary>A context bound to one business, like a request in the panel.</summary>
-    public AppDbContext CreateContext(int businessId, string? userName = null)
-    {
-        var currentUser = new TestCurrentUser(userName);
-        var options = new DbContextOptionsBuilder<AppDbContext>()
+    public AppDbContext CreateContext(int businessId, string? userName = null) =>
+        new(Options(new TestCurrentUser(userName)), new TestTenant(businessId));
+
+    /// <summary>The factory the application services use, bound to one business and one user.</summary>
+    public AppDbContextFactory CreateFactory(int businessId, ICurrentUser? user = null) =>
+        new(Options(user ?? new TestCurrentUser(null)), new TestTenant(businessId));
+
+    private DbContextOptions<AppDbContext> Options(ICurrentUser currentUser) =>
+        new DbContextOptionsBuilder<AppDbContext>()
             .UseSqlServer(ConnectionString)
             .UseApplicationServiceProvider(IdentityServices)
             .AddInterceptors(new AppointmentAuditInterceptor(currentUser, TimeProvider.System))
             .Options;
-        return new AppDbContext(options, new TestTenant(businessId));
-    }
 
-    private sealed class TestTenant(int businessId) : ITenantContext
+    public sealed class TestTenant(int businessId) : ITenantContext
     {
         public int BusinessId => businessId;
 
         public TimeZoneInfo TimeZone { get; } = TimeZoneInfo.FindSystemTimeZoneById("America/Bogota");
     }
 
-    private sealed class TestCurrentUser(string? userName) : ICurrentUser
+    public sealed class TestCurrentUser(string? userName, bool isAdmin = false, int? professionalId = null) : ICurrentUser
     {
         public string? UserId => null;
 
         public string? UserName => userName;
+
+        public bool IsAdmin => isAdmin;
+
+        public int? ProfessionalId => professionalId;
     }
 }
 

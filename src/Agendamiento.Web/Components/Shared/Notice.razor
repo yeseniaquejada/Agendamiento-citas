@@ -1,0 +1,19 @@
+@* Success and error messages. Errors use role="alert" so screen readers announce them at once. *@
+@if (!string.IsNullOrEmpty(Message))
+{
+    <div class="alert @(IsError ? "alert-danger" : "alert-success") d-flex justify-content-between align-items-start" role="@(IsError ? "alert" : "status")">
+        <span>@Message</span>
+        @if (OnClose.HasDelegate)
+        {
+            <button type="button" class="btn-close" aria-label="Cerrar mensaje" @onclick="OnClose"></button>
+        }
+    </div>
+}
+
+@code {
+    [Parameter] public string? Message { get; set; }
+
+    [Parameter] public bool IsError { get; set; }
+
+    [Parameter] public EventCallback OnClose { get; set; }
+}

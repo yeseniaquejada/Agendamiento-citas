@@ -1,0 +1,203 @@
+@page "/cita/{Token}"
+@layout PublicLayout
+@rendermode InteractiveServer
+@using Agendamiento.Application.Availability
+@using Agendamiento.Application.Booking
+@inject CustomerAppointmentService Appointments
+@inject TimeProvider Clock
+
+<PageTitle>Mi cita</PageTitle>
+<HeadContent><meta name="robots" content="noindex" /><meta name="referrer" content="no-referrer" /></HeadContent>
+
+@if (loading)
+{
+    <div class="public-main" aria-busy="true">
+        <div class="skeleton mb-3" style="height:2rem;width:50%"></div>
+        <div class="skeleton" style="height:180px"></div>
+    </div>
+}
+else if (view is null)
+{
+    <div class="public-main empty-state">
+        <h1 class="h4">Enlace no válido</h1>
+        <p>@(error ?? "El enlace no es válido o la cita ya no existe.")</p>
+    </div>
+}
+else
+{
+    <header class="public-header">
+        <p class="biz">@view.BusinessName</p>
+    </header>
+    <main class="public-main">
+        <Notice Message="@message" IsError="@isError" OnClose="() => message = null" />
+
+        <div class="card p-3 mb-3">
+            <div class="d-flex justify-content-between align-items-start mb-2">
+                <h1 class="h5 mb-0">Tu cita</h1>
+                <StatusBadge Status="view.Status" />
+            </div>
+            <dl class="dl-grid">
+                <dt>Servicio</dt><dd>@view.ServiceName</dd>
+                <dt>Con</dt><dd>@view.ProfessionalName</dd>
+                <dt>Fecha</dt><dd class="text-capitalize">@Display.LongDate(view.StartsAt)</dd>
+                <dt>Hora</dt><dd>@Display.Time(view.StartsAt)</dd>
+                <dt>Valor</dt><dd>@(new Money(view.PriceCop))</dd>
+            </dl>
+        </div>
+
+        @if (view.CanModify)
+        {
+            @if (mode == Mode.View)
+            {
+                <p class="small text-muted-2">Puedes cambiarla o cancelarla hasta el <span class="text-capitalize">@Display.LongDate(view.ModifyDeadline)</span> a las @Display.Time(view.ModifyDeadline).</p>
+                <div class="d-grid gap-2">
+                    <button class="btn btn-primary btn-lg" @onclick="StartReschedule">Cambiar fecha u hora</button>
+                    <button class="btn btn-outline-danger" @onclick="() => mode = Mode.ConfirmCancel">Cancelar cita</button>
+                </div>
+            }
+            else if (mode == Mode.ConfirmCancel)
+            {
+                <div class="card p-3 border-danger" role="alertdialog" aria-labelledby="cancel-title">
+                    <h2 id="cancel-title" class="h6">¿Seguro que quieres cancelar?</h2>
+                    <p class="small mb-3">El horario quedará libre para otra persona. Esta acción no se puede deshacer.</p>
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-danger" disabled="@busy" @onclick="CancelAsync">@(busy ? "Cancelando…" : "Sí, cancelar")</button>
+                        <button class="btn btn-outline-secondary" @onclick="() => mode = Mode.View">No, volver</button>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <h2 class="h6">Elige la nueva fecha</h2>
+                <div class="day-strip" role="group" aria-label="Elige el día">
+                    @foreach (var d in Enumerable.Range(0, 21).Select(today.AddDays))
+                    {
+                        <button type="button" class="day-chip @(d == date ? "selected" : "")" aria-pressed="@(d == date)" @onclick="() => LoadSlotsAsync(d)">
+                            <small>@d.ToString("ddd", Display.Culture).TrimEnd('.')</small>
+                            <b>@d.Day</b>
+                            <small>@d.ToString("MMM", Display.Culture).TrimEnd('.')</small>
+                        </button>
+                    }
+                </div>
+                @if (loadingSlots)
+                {
+                    <div class="slot-grid mt-3" aria-busy="true">@for (var i = 0; i < 6; i++) { <div class="skeleton" style="height:42px"></div> }</div>
+                }
+                else if (slots.Count == 0)
+                {
+                    <div class="empty-state"><p>No hay horarios con @view.ProfessionalName este día. Prueba otro.</p></div>
+                }
+                else
+                {
+                    <div class="slot-grid mt-3" role="group" aria-label="Horarios">
+                        @foreach (var s in slots)
+                        {
+                            <button type="button" class="slot @(s.StartsAt == chosen?.StartsAt ? "selected" : "")" aria-pressed="@(s.StartsAt == chosen?.StartsAt)" @onclick="() => chosen = s">@Display.Time(s.StartsAt)</button>
+                        }
+                    </div>
+                }
+                <div class="d-grid gap-2 mt-3">
+                    <button class="btn btn-primary btn-lg" disabled="@(chosen is null || busy)" @onclick="RescheduleAsync">@(busy ? "Guardando…" : "Confirmar cambio")</button>
+                    <button class="btn btn-link" @onclick="() => mode = Mode.View">Volver</button>
+                </div>
+            }
+        }
+        else if (view.Status is AppointmentStatus.Pending or AppointmentStatus.Confirmed)
+        {
+            <p>Ya pasó el plazo para cambiar esta cita en línea. @(string.IsNullOrEmpty(view.BusinessPhone) ? "Comunícate con el negocio." : "")</p>
+            @if (!string.IsNullOrEmpty(view.BusinessPhone))
+            {
+                <a class="btn btn-outline-primary w-100" href="tel:@view.BusinessPhone">Llamar al negocio</a>
+            }
+        }
+        else
+        {
+            <a class="btn btn-primary w-100" href="reservar/@view.BusinessSlug">Reservar otra cita</a>
+        }
+    </main>
+}
+
+@code {
+    private enum Mode { View, ConfirmCancel, Reschedule }
+
+    [Parameter] public string Token { get; set; } = "";
+
+    private CustomerAppointmentView? view;
+    private bool loading = true;
+    private string? error;
+    private string? message;
+    private bool isError;
+    private bool busy;
+    private Mode mode;
+
+    private DateOnly today;
+    private DateOnly date;
+    private bool loadingSlots;
+    private IReadOnlyList<AvailableSlot> slots = [];
+    private AvailableSlot? chosen;
+
+    protected override async Task OnInitializedAsync() => await ReloadAsync();
+
+    private async Task ReloadAsync()
+    {
+        var result = await Appointments.GetAsync(Token);
+        view = result.IsSuccess ? result.Value : null;
+        error = result.IsSuccess ? null : result.Error.Message;
+        if (view is not null)
+        {
+            today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), view.TimeZone).DateTime);
+        }
+
+        loading = false;
+    }
+
+    private async Task CancelAsync()
+    {
+        busy = true;
+        var result = await Appointments.CancelAsync(Token);
+        busy = false;
+        Show(result, "Tu cita fue cancelada.");
+        mode = Mode.View;
+        await ReloadAsync();
+    }
+
+    private async Task StartReschedule()
+    {
+        mode = Mode.Reschedule;
+        await LoadSlotsAsync(DateOnly.FromDateTime(view!.StartsAt.DateTime));
+    }
+
+    private async Task LoadSlotsAsync(DateOnly d)
+    {
+        date = d;
+        chosen = null;
+        loadingSlots = true;
+        StateHasChanged();
+        var result = await Appointments.GetRescheduleSlotsAsync(Token, d);
+        slots = result.IsSuccess ? result.Value : [];
+        loadingSlots = false;
+    }
+
+    private async Task RescheduleAsync()
+    {
+        busy = true;
+        var result = await Appointments.RescheduleAsync(Token, chosen!.StartsAt);
+        busy = false;
+        Show(result, "¡Listo! Cambiamos tu cita.");
+        if (result.IsSuccess)
+        {
+            mode = Mode.View;
+            await ReloadAsync();
+        }
+        else
+        {
+            await LoadSlotsAsync(date);
+        }
+    }
+
+    private void Show(Result result, string success)
+    {
+        isError = result.IsFailure;
+        message = result.IsSuccess ? success : result.Error.Message;
+    }
+}

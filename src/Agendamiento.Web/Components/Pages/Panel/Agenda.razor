@@ -1,0 +1,284 @@
+@page "/panel"
+@attribute [Authorize(Policy = Tenancy.Policies.Panel)]
+@rendermode InteractiveServer
+@using Agendamiento.Application.Abstractions
+@using Agendamiento.Application.Panel
+@inject AgendaService AgendaApi
+@inject ICurrentUser CurrentUser
+@inject TimeProvider Clock
+
+<PageTitle>Agenda</PageTitle>
+
+<div class="page-header">
+    <h1>Agenda</h1>
+    <button class="btn btn-primary" @onclick="() => showNew = true">+ Nueva cita</button>
+</div>
+
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+    <div class="btn-group" role="group" aria-label="Vista">
+        @foreach (var v in Enum.GetValues<View>())
+        {
+            <button type="button" class="btn btn-sm @(view == v ? "btn-primary" : "btn-outline-primary")" aria-pressed="@(view == v)" @onclick="() => SetViewAsync(v)">@ViewName(v)</button>
+        }
+    </div>
+    <div class="btn-group" role="group" aria-label="Cambiar fecha">
+        <button class="btn btn-sm btn-outline-secondary" @onclick="() => MoveAsync(-1)" aria-label="Anterior">‹</button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="TodayAsync">Hoy</button>
+        <button class="btn btn-sm btn-outline-secondary" @onclick="() => MoveAsync(1)" aria-label="Siguiente">›</button>
+    </div>
+    <label class="visually-hidden" for="pick-date">Ir a la fecha</label>
+    <input id="pick-date" type="date" class="form-control form-control-sm" style="width:auto" value="@anchor.ToString("yyyy-MM-dd")" @onchange="PickDateAsync" />
+    <strong class="ms-1 text-capitalize">@RangeLabel</strong>
+
+    <div class="ms-auto d-flex gap-2 align-items-center">
+        @if (CurrentUser.IsAdmin)
+        {
+            <label class="visually-hidden" for="filter-pro">Profesional</label>
+            <select id="filter-pro" class="form-select form-select-sm" style="width:auto" @onchange="FilterAsync">
+                <option value="">Todos los profesionales</option>
+                @foreach (var p in professionals)
+                {
+                    <option value="@p.Id" selected="@(professionalFilter == p.Id)">@p.Name</option>
+                }
+            </select>
+        }
+        <div class="form-check form-switch mb-0">
+            <input class="form-check-input" type="checkbox" id="show-cancelled" @bind="showCancelled" />
+            <label class="form-check-label small" for="show-cancelled">Canceladas</label>
+        </div>
+    </div>
+</div>
+
+@if (loading)
+{
+    <div class="skeleton" style="height:60vh" aria-busy="true" aria-label="Cargando agenda"></div>
+}
+else if (view == View.List)
+{
+    @if (!Visible.Any())
+    {
+        <div class="empty-state card"><p class="mb-0">No hay citas en estos días.</p></div>
+    }
+    @foreach (var day in Visible.GroupBy(i => DateOnly.FromDateTime(i.StartsAt.DateTime)))
+    {
+        <h2 class="h6 mt-3 text-capitalize">@Display.DayAndMonth(day.Key) <span class="text-muted-2 fw-normal">· @day.Count() citas</span></h2>
+        <div class="card mb-2">
+            <ul class="list-group list-group-flush">
+                @foreach (var a in day)
+                {
+                    <li class="list-group-item">
+                        <button class="btn btn-link text-start text-decoration-none w-100 p-0 d-flex flex-wrap gap-2 align-items-center text-body" @onclick="() => selectedId = a.Id">
+                            <span class="fw-semibold" style="min-width:5.5rem">@Display.Time(a.StartsAt)</span>
+                            <span class="dot" style="width:10px;height:10px;border-radius:50%;background:@a.ServiceColor" aria-hidden="true"></span>
+                            <span class="flex-grow-1"><b>@a.CustomerName</b> · @a.ServiceName <span class="text-muted-2">con @a.ProfessionalName</span></span>
+                            <StatusBadge Status="a.Status" />
+                        </button>
+                    </li>
+                }
+            </ul>
+        </div>
+    }
+}
+else
+{
+    var columns = Columns().ToList();
+    <div class="cal" style="grid-template-columns: 56px repeat(@columns.Count, minmax(140px, 1fr))">
+        <div class="cal-corner"></div>
+        @foreach (var c in columns)
+        {
+            <div class="cal-head @(c.IsToday ? "today" : "")">@c.Title</div>
+        }
+        <div class="cal-hours">
+            @for (var h = startHour; h < endHour; h++)
+            {
+                <div class="cal-hour">@(h == startHour ? "" : $"{(h % 12 == 0 ? 12 : h % 12)} {(h < 12 ? "a. m." : "p. m.")}")</div>
+            }
+        </div>
+        @foreach (var c in columns)
+        {
+            var lanes = Lanes(c.Items);
+            <div class="cal-col" style="height:calc(var(--hour) * @(endHour - startHour))">
+                @if (c.IsToday)
+                {
+                    <div class="cal-now" style="top:@Top(Now)px" aria-hidden="true"></div>
+                }
+                @foreach (var a in c.Items)
+                {
+                    var (lane, count) = lanes[a.Id];
+                    <button type="button" class="cal-event @(a.Status is AppointmentStatus.Cancelled or AppointmentStatus.NoShow ? "is-off" : "")"
+                            style="--c:@a.ServiceColor;top:@(Top(a.StartsAt))px;height:@(Height(a))px;left:calc(@(lane * 100.0 / count)% + 2px);width:calc(@(100.0 / count)% - 4px)"
+                            title="@Display.Time(a.StartsAt) @a.CustomerName · @a.ServiceName · @a.ProfessionalName"
+                            @onclick="() => selectedId = a.Id">
+                        <strong>@a.CustomerName</strong>
+                        @Display.Time(a.StartsAt) · @a.ServiceName
+                        @if (view == View.Week && professionalFilter is null && CurrentUser.IsAdmin)
+                        {
+                            <span class="d-block text-muted-2">@a.ProfessionalName</span>
+                        }
+                    </button>
+                }
+            </div>
+        }
+    </div>
+}
+
+@if (selectedId is { } id)
+{
+    <AppointmentDrawer AppointmentId="id" Professionals="professionals" OnClose="() => selectedId = null" OnChanged="ReloadAsync" />
+}
+
+@if (showNew)
+{
+    <NewAppointmentDialog DefaultDate="anchor" FixedProfessionalId="CurrentUser.IsAdmin ? null : CurrentUser.ProfessionalId" Professionals="professionals"
+                          OnClose="() => showNew = false" OnCreated="CreatedAsync" />
+}
+
+@code {
+    private enum View { Day, Week, List }
+
+    private View view = View.Week;
+    private DateOnly anchor;
+    private int? professionalFilter;
+    private bool showCancelled;
+    private bool loading = true;
+    private bool showNew;
+    private long? selectedId;
+    private IReadOnlyList<AgendaResource> professionals = [];
+    private IReadOnlyList<CalendarItem> items = [];
+    private int startHour = 7;
+    private int endHour = 21;
+
+    private DateTimeOffset Now => TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), AgendaApi.TimeZone);
+
+    private DateOnly From => view == View.Day ? anchor : anchor.AddDays(-(((int)anchor.DayOfWeek + 6) % 7));
+
+    private DateOnly To => view == View.Day ? anchor.AddDays(1) : From.AddDays(7);
+
+    private IEnumerable<CalendarItem> Visible => items.Where(i => showCancelled || i.Status != AppointmentStatus.Cancelled);
+
+    private string RangeLabel => view == View.Day
+        ? Display.DayAndMonth(anchor)
+        : $"{From.ToString("d MMM", Display.Culture)} – {To.AddDays(-1).ToString("d MMM yyyy", Display.Culture)}";
+
+    protected override async Task OnInitializedAsync()
+    {
+        anchor = AgendaApi.Today;
+        professionals = await AgendaApi.GetProfessionalsAsync();
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
+        loading = items.Count == 0;
+        items = await AgendaApi.GetRangeAsync(From, To, professionalFilter);
+        var active = items.Where(i => i.Status != AppointmentStatus.Cancelled).ToList();
+        startHour = Math.Min(7, active.Count == 0 ? 7 : active.Min(i => i.StartsAt.Hour));
+        endHour = Math.Max(21, active.Count == 0 ? 21 : active.Max(i => i.EndsAt.Hour + (i.EndsAt.Minute > 0 ? 1 : 0)));
+        loading = false;
+    }
+
+    private async Task SetViewAsync(View v) { view = v; await ReloadAsync(); }
+
+    private async Task MoveAsync(int direction) { anchor = anchor.AddDays(direction * (view == View.Day ? 1 : 7)); await ReloadAsync(); }
+
+    private async Task TodayAsync() { anchor = AgendaApi.Today; await ReloadAsync(); }
+
+    private async Task PickDateAsync(ChangeEventArgs e)
+    {
+        if (DateOnly.TryParse(e.Value?.ToString(), System.Globalization.CultureInfo.InvariantCulture, out var d))
+        {
+            anchor = d;
+            await ReloadAsync();
+        }
+    }
+
+    private async Task FilterAsync(ChangeEventArgs e)
+    {
+        professionalFilter = int.TryParse(e.Value?.ToString(), out var id) ? id : null;
+        await ReloadAsync();
+    }
+
+    private async Task CreatedAsync(DateOnly date)
+    {
+        showNew = false;
+        anchor = date;
+        await ReloadAsync();
+    }
+
+    private sealed record Column(string Title, bool IsToday, IReadOnlyList<CalendarItem> Items);
+
+    private IEnumerable<Column> Columns()
+    {
+        var today = AgendaApi.Today;
+        if (view == View.Week)
+        {
+            for (var d = From; d < To; d = d.AddDays(1))
+            {
+                var day = d;
+                yield return new Column(day.ToString("ddd d", Display.Culture), day == today,
+                    Visible.Where(i => DateOnly.FromDateTime(i.StartsAt.DateTime) == day).ToList());
+            }
+
+            yield break;
+        }
+
+        // Day view: one column per professional, so parallel appointments are easy to read.
+        var shown = professionalFilter is { } pid ? professionals.Where(p => p.Id == pid) : professionals.Where(p => p.IsActive || items.Any(i => i.ProfessionalId == p.Id));
+        foreach (var p in shown)
+        {
+            yield return new Column(p.Name, anchor == today, Visible.Where(i => i.ProfessionalId == p.Id).ToList());
+        }
+    }
+
+    /// <summary>Side-by-side lanes for overlapping blocks (several professionals in one day column, or cancelled + new).</summary>
+    private static Dictionary<long, (int Lane, int Count)> Lanes(IReadOnlyList<CalendarItem> dayItems)
+    {
+        var result = new Dictionary<long, (int, int)>();
+        var cluster = new List<(CalendarItem Item, int Lane)>();
+        var laneEnds = new List<DateTimeOffset>();
+        var clusterEnd = DateTimeOffset.MinValue;
+
+        foreach (var item in dayItems.OrderBy(i => i.StartsAt).ThenBy(i => i.EndsAt))
+        {
+            if (item.StartsAt >= clusterEnd && cluster.Count > 0)
+            {
+                Flush();
+            }
+
+            var lane = laneEnds.FindIndex(end => end <= item.StartsAt);
+            if (lane < 0)
+            {
+                laneEnds.Add(item.EndsAt);
+                lane = laneEnds.Count - 1;
+            }
+            else
+            {
+                laneEnds[lane] = item.EndsAt;
+            }
+
+            cluster.Add((item, lane));
+            clusterEnd = clusterEnd > item.EndsAt ? clusterEnd : item.EndsAt;
+        }
+
+        Flush();
+        return result;
+
+        void Flush()
+        {
+            foreach (var (item, lane) in cluster)
+            {
+                result[item.Id] = (lane, laneEnds.Count);
+            }
+
+            cluster.Clear();
+            laneEnds.Clear();
+            clusterEnd = DateTimeOffset.MinValue;
+        }
+    }
+
+    private double Top(DateTimeOffset at) => Math.Max(0, (at.Hour - startHour) * 64 + at.Minute * 64 / 60.0);
+
+    private static double Height(CalendarItem a) => Math.Max(24, (a.EndsAt - a.StartsAt).TotalMinutes * 64 / 60.0 - 2);
+
+    private static string ViewName(View v) => v switch { View.Day => "Día", View.Week => "Semana", _ => "Lista" };
+}

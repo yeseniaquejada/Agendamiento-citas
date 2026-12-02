@@ -2,6 +2,7 @@ using System.Reflection;
 using Agendamiento.Application.Abstractions;
 using Agendamiento.Domain.Common;
 using Agendamiento.Domain.Entities;
+using Agendamiento.Domain.Enums;
 using Agendamiento.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
@@ -10,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Agendamiento.Infrastructure.Persistence;
 
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenantContext tenant)
-    : IdentityDbContext<ApplicationUser>(options)
+    : IdentityDbContext<ApplicationUser>(options), IAppDbContext
 {
     /// <summary>Name of the multi-tenant query filter. Disable it one query at a time with IgnoreQueryFilters([TenantFilter]).</summary>
     public const string TenantFilter = "Tenant";
@@ -41,6 +42,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options, ITenant
     public DbSet<AppointmentAudit> AppointmentAudits => Set<AppointmentAudit>();
 
     public DbSet<NotificationLog> NotificationLogs => Set<NotificationLog>();
+
+    public ActorType? ActorTypeOverride { get; set; }
 
     /// <summary>Read by the query filter on every query; EF Core turns it into a SQL parameter.</summary>
     internal int CurrentBusinessId => tenant.BusinessId;

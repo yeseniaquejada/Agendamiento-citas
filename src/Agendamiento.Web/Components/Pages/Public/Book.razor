@@ -1,0 +1,346 @@
+@page "/reservar/{Slug}"
+@layout PublicLayout
+@rendermode InteractiveServer
+@using Agendamiento.Application.Availability
+@using Agendamiento.Application.Booking
+@inject PublicBookingService PublicBooking
+@inject IAvailabilityService Availability
+@inject BookAppointmentHandler Booking
+@inject TimeProvider Clock
+
+<PageTitle>@(business?.Name ?? "Reservar") · Reservar cita</PageTitle>
+
+@if (loading)
+{
+    <div class="public-main" aria-busy="true">
+        <div class="skeleton mb-3" style="height:2rem;width:60%"></div>
+        @for (var i = 0; i < 4; i++)
+        {
+            <div class="skeleton mb-2" style="height:56px"></div>
+        }
+    </div>
+}
+else if (business is null)
+{
+    <div class="public-main empty-state">
+        <h1 class="h4">No encontramos este negocio</h1>
+        <p>Revisa el enlace o pide uno nuevo al negocio.</p>
+    </div>
+}
+else
+{
+    <header class="public-header">
+        <p class="biz">@business.Name</p>
+        @if (!string.IsNullOrEmpty(business.Phone))
+        {
+            <a class="small" href="tel:@business.Phone">@business.Phone</a>
+        }
+    </header>
+
+    <main class="public-main">
+        @if (step < 5)
+        {
+            <ol class="steps" aria-label="Paso @step de 4">
+                @for (var i = 1; i <= 4; i++)
+                {
+                    <li class="@(i <= step ? "done" : "")"></li>
+                }
+            </ol>
+        }
+
+        <Notice Message="@error" IsError="true" OnClose="() => error = null" />
+
+        @switch (step)
+        {
+            case 1:
+                <h1 class="h5 mb-3">¿Qué servicio quieres?</h1>
+                @if (business.Services.Count == 0)
+                {
+                    <div class="empty-state"><p>Este negocio todavía no tiene servicios para reservar en línea.</p></div>
+                }
+                @foreach (var s in business.Services)
+                {
+                    <button type="button" class="choice @(service?.Id == s.Id ? "selected" : "")" @onclick="() => ChooseService(s)">
+                        <span class="dot" style="background:@s.ColorHex" aria-hidden="true"></span>
+                        <span>
+                            <span class="d-block fw-semibold">@s.Name</span>
+                            <span class="meta">@Display.Minutes(s.DurationMinutes)</span>
+                        </span>
+                        <span class="price">@(new Money(s.PriceCop))</span>
+                    </button>
+                }
+                break;
+
+            case 2:
+                <BackLink OnClick="() => step = 1" />
+                <h1 class="h5 mb-3">¿Con quién?</h1>
+                <button type="button" class="choice @(anyProfessional ? "selected" : "")" @onclick="() => ChooseProfessional(null)">
+                    <span class="avatar" style="background:#78716c" aria-hidden="true">★</span>
+                    <span>
+                        <span class="d-block fw-semibold">Cualquier profesional</span>
+                        <span class="meta">Te mostramos todos los horarios libres</span>
+                    </span>
+                </button>
+                @foreach (var p in ProfessionalsForService)
+                {
+                    <button type="button" class="choice @(professionalId == p.Id ? "selected" : "")" @onclick="() => ChooseProfessional(p.Id)">
+                        <span class="avatar" style="background:@p.ColorHex" aria-hidden="true">@p.DisplayName[..1]</span>
+                        <span class="fw-semibold">@p.DisplayName</span>
+                    </button>
+                }
+                break;
+
+            case 3:
+                <BackLink OnClick="() => step = 2" />
+                <h1 class="h5 mb-1">¿Cuándo?</h1>
+                <p class="text-muted-2 small mb-3">@service!.Name · @(anyProfessional ? "Cualquier profesional" : ProfessionalName(professionalId))</p>
+
+                <div class="day-strip" role="group" aria-label="Elige el día">
+                    @foreach (var d in Days)
+                    {
+                        <button type="button" class="day-chip @(d == date ? "selected" : "")" @onclick="() => ChooseDate(d)" aria-pressed="@(d == date)"
+                                aria-label="@Display.DayAndMonth(d)">
+                            <small>@d.ToString("ddd", Display.Culture).TrimEnd('.')</small>
+                            <b>@d.Day</b>
+                            <small>@d.ToString("MMM", Display.Culture).TrimEnd('.')</small>
+                        </button>
+                    }
+                </div>
+
+                <h2 class="h6 mt-3 text-capitalize">@Display.DayAndMonth(date)</h2>
+                @if (loadingSlots)
+                {
+                    <div class="slot-grid" aria-busy="true" aria-label="Cargando horarios">
+                        @for (var i = 0; i < 8; i++)
+                        {
+                            <div class="skeleton" style="height:42px"></div>
+                        }
+                    </div>
+                }
+                else if (slots.Count == 0)
+                {
+                    <div class="empty-state">
+                        <p class="mb-2">No hay horarios este día.</p>
+                        @if (nextDate is { } next)
+                        {
+                            <button type="button" class="btn btn-outline-primary" @onclick="() => ChooseDate(next)">Prueba el @Display.DayAndMonth(next)</button>
+                        }
+                        else
+                        {
+                            <p class="small">No encontramos horarios en los próximos días. Llama al negocio para agendar.</p>
+                        }
+                    </div>
+                }
+                else
+                {
+                    @foreach (var group in SlotGroups)
+                    {
+                        <h3 class="h6 text-muted-2 mt-3">@group.Key</h3>
+                        <div class="slot-grid" role="group" aria-label="Horarios de la @group.Key.ToLowerInvariant()">
+                            @foreach (var slot in group)
+                            {
+                                <button type="button" class="slot @(slot.StartsAt == selectedSlot?.StartsAt ? "selected" : "")"
+                                        aria-pressed="@(slot.StartsAt == selectedSlot?.StartsAt)" @onclick="() => ChooseSlot(slot)">
+                                    @Display.Time(slot.StartsAt)
+                                </button>
+                            }
+                        </div>
+                    }
+                }
+                break;
+
+            case 4:
+                <BackLink OnClick="() => step = 3" />
+                <h1 class="h5 mb-3">Tus datos</h1>
+                <div class="card p-3 mb-3">
+                    <div class="fw-semibold">@service!.Name</div>
+                    <div class="text-capitalize">@Display.LongDate(selectedSlot!.StartsAt) · @Display.Time(selectedSlot.StartsAt)</div>
+                    <div class="text-muted-2 small">@(anyProfessional ? "Te asignamos un profesional disponible" : $"Con {ProfessionalName(professionalId)}") · @(new Money(service.PriceCop))</div>
+                </div>
+                <form @onsubmit="SubmitAsync" @onsubmit:preventDefault novalidate>
+                    <div class="mb-3">
+                        <label for="name" class="form-label">Nombre completo</label>
+                        <input id="name" class="form-control form-control-lg" @bind="customerName" autocomplete="name" maxlength="120" required />
+                    </div>
+                    <div class="mb-3">
+                        <label for="phone" class="form-label">Celular</label>
+                        <input id="phone" type="tel" class="form-control form-control-lg" @bind="customerPhone" autocomplete="tel" inputmode="tel" placeholder="300 123 4567" required />
+                    </div>
+                    <div class="mb-4">
+                        <label for="email" class="form-label">Correo <span class="text-muted-2">(para enviarte la confirmación)</span></label>
+                        <input id="email" type="email" class="form-control form-control-lg" @bind="customerEmail" autocomplete="email" inputmode="email" maxlength="254" />
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-lg w-100" disabled="@submitting">
+                        @(submitting ? "Reservando…" : "Confirmar reserva")
+                    </button>
+                    <p class="small text-muted-2 mt-2">Puedes cancelar o cambiar la cita hasta @Display.Minutes(business.CancellationNoticeMinutes) antes.</p>
+                </form>
+                break;
+
+            case 5:
+                <div class="text-center py-3" role="status">
+                    <div style="font-size:3rem" aria-hidden="true">✅</div>
+                    <h1 class="h4">¡Listo, @FirstName!</h1>
+                    <p>Tu cita quedó agendada.</p>
+                </div>
+                <div class="card p-3 mb-3">
+                    <dl class="dl-grid">
+                        <dt>Servicio</dt><dd>@service!.Name</dd>
+                        <dt>Con</dt><dd>@ProfessionalName(confirmation!.ProfessionalId)</dd>
+                        <dt>Fecha</dt><dd class="text-capitalize">@Display.LongDate(confirmation.StartsAt)</dd>
+                        <dt>Hora</dt><dd>@Display.Time(confirmation.StartsAt)</dd>
+                        <dt>Valor</dt><dd>@(new Money(service.PriceCop))</dd>
+                    </dl>
+                </div>
+                <p class="small">@(string.IsNullOrWhiteSpace(customerEmail) ? "Guarda este enlace para cambiar o cancelar tu cita:" : "Te enviamos la confirmación al correo. También puedes guardar este enlace:")</p>
+                <a class="btn btn-outline-primary w-100 mb-2" href="cita/@confirmation.Token">Ver o cambiar mi cita</a>
+                <button type="button" class="btn btn-link w-100" @onclick="Restart">Reservar otra cita</button>
+                break;
+        }
+    </main>
+
+    @if (step == 3 && selectedSlot is not null)
+    {
+        <div class="sticky-cta">
+            <div class="inner">
+                <span><b>@Display.Time(selectedSlot.StartsAt)</b> <span class="text-muted-2 text-capitalize">@Display.DayAndMonth(date)</span></span>
+                <button type="button" class="btn btn-primary" @onclick="() => step = 4">Continuar</button>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+
+    private PublicBusiness? business;
+    private bool loading = true;
+    private int step = 1;
+    private string? error;
+
+    private PublicService? service;
+    private int? professionalId;
+    private bool anyProfessional;
+    private DateOnly date;
+    private DateOnly today;
+    private IReadOnlyList<AvailableSlot> slots = [];
+    private bool loadingSlots;
+    private DateOnly? nextDate;
+    private AvailableSlot? selectedSlot;
+
+    private string customerName = "";
+    private string customerPhone = "";
+    private string customerEmail = "";
+    private bool submitting;
+    private BookingConfirmation? confirmation;
+
+    private IEnumerable<PublicProfessional> ProfessionalsForService =>
+        business!.Professionals.Where(p => service?.ProfessionalIds.Contains(p.Id) == true);
+
+    private IEnumerable<DateOnly> Days => Enumerable.Range(0, Math.Min(business!.MaxAdvanceDays, 30) + 1).Select(today.AddDays);
+
+    private IEnumerable<IGrouping<string, AvailableSlot>> SlotGroups => slots.GroupBy(s => s.StartsAt.Hour switch
+    {
+        < 12 => "Mañana",
+        < 18 => "Tarde",
+        _ => "Noche",
+    });
+
+    private string FirstName => customerName.Trim().Split(' ', 2)[0];
+
+    protected override async Task OnInitializedAsync()
+    {
+        business = await PublicBooking.GetBusinessAsync(Slug);
+        if (business is not null)
+        {
+            today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), business.TimeZone).DateTime);
+            date = today;
+        }
+
+        loading = false;
+    }
+
+    private void ChooseService(PublicService s)
+    {
+        service = s;
+        professionalId = null;
+        anyProfessional = false;
+        step = 2;
+    }
+
+    private async Task ChooseProfessional(int? id)
+    {
+        professionalId = id;
+        anyProfessional = id is null;
+        step = 3;
+        await ChooseDate(date);
+    }
+
+    private async Task ChooseDate(DateOnly d)
+    {
+        date = d;
+        selectedSlot = null;
+        nextDate = null;
+        loadingSlots = true;
+        StateHasChanged();
+
+        var query = new SlotQuery(business!.Id, service!.Id, professionalId, d);
+        slots = await Availability.GetSlotsAsync(query);
+        if (slots.Count == 0)
+        {
+            nextDate = await Availability.FindNextDateAsync(query with { Date = d.AddDays(1) }, maxDays: 14);
+        }
+
+        loadingSlots = false;
+    }
+
+    private void ChooseSlot(AvailableSlot slot) => selectedSlot = slot;
+
+    private async Task SubmitAsync()
+    {
+        if (submitting)
+        {
+            return;
+        }
+
+        submitting = true;
+        error = null;
+        var command = new BookAppointmentCommand(
+            anyProfessional ? null : professionalId,
+            service!.Id,
+            selectedSlot!.StartsAt,
+            customerName,
+            customerPhone,
+            customerEmail,
+            AppointmentSource.Public);
+
+        var result = await Booking.HandleForBusinessAsync(new BookingTarget(business!.Id, business.TimeZone), command);
+        submitting = false;
+
+        if (result.IsSuccess)
+        {
+            confirmation = result.Value;
+            step = 5;
+            return;
+        }
+
+        error = result.Error.Message;
+        if (result.Error == BookingErrors.SlotTaken)
+        {
+            // Someone took it a moment ago: go back to the times with fresh availability.
+            step = 3;
+            await ChooseDate(date);
+        }
+    }
+
+    private void Restart()
+    {
+        service = null;
+        selectedSlot = null;
+        confirmation = null;
+        step = 1;
+    }
+
+    private string ProfessionalName(int? id) =>
+        business!.Professionals.FirstOrDefault(p => p.Id == id)?.DisplayName ?? "Cualquier profesional";
+}

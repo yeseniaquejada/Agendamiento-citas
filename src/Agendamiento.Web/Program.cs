@@ -9,8 +9,10 @@ using Agendamiento.Web.Components;
 using Agendamiento.Web.Components.Account;
 using Agendamiento.Web.Tenancy;
 using Microsoft.AspNetCore.Components.Authorization;
+using Microsoft.AspNetCore.Components.Server.Circuits;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -22,9 +24,11 @@ CultureInfo.DefaultThreadCurrentUICulture = colombian;
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
-builder.Services.AddHttpContextAccessor();
-builder.Services.AddScoped<ITenantContext, HttpTenantContext>();
-builder.Services.AddScoped<ICurrentUser, HttpCurrentUser>();
+// One UserContext per request or per circuit; it is both the tenant and the current user.
+builder.Services.AddScoped<UserContext>();
+builder.Services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<UserContext>());
+builder.Services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<UserContext>());
+builder.Services.TryAddEnumerable(ServiceDescriptor.Scoped<CircuitHandler, UserCircuitHandler>());
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
@@ -77,6 +81,14 @@ else
 
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseHttpsRedirection();
+
+app.UseAuthentication();
+app.UseAuthorization();
+app.Use((context, next) =>
+{
+    context.RequestServices.GetRequiredService<UserContext>().SetUser(context.User);
+    return next(context);
+});
 
 app.UseAntiforgery();
 

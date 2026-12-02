@@ -1,0 +1,139 @@
+@page "/panel/configuracion/profesionales"
+@attribute [Authorize(Policy = Tenancy.Policies.AdminOnly)]
+@rendermode InteractiveServer
+@using Agendamiento.Application.Catalog
+@inject CatalogService Catalog
+
+<PageTitle>Profesionales</PageTitle>
+
+<div class="page-header">
+    <h1>Profesionales</h1>
+    <button class="btn btn-primary" @onclick="() => Edit(null)">+ Nuevo profesional</button>
+</div>
+
+<Notice Message="@message" IsError="@isError" OnClose="() => message = null" />
+
+@if (professionals is null)
+{
+    <div class="skeleton" style="height:240px" aria-busy="true"></div>
+}
+else
+{
+    <div class="row g-3">
+        @foreach (var p in professionals)
+        {
+            <div class="col-md-6 col-xl-4">
+                <div class="card p-3 h-100 @(p.IsActive ? "" : "opacity-75")">
+                    <div class="d-flex align-items-center gap-3 mb-2">
+                        <span class="avatar" style="background:@p.ColorHex" aria-hidden="true">@p.DisplayName[..1]</span>
+                        <div>
+                            <div class="fw-bold">@p.DisplayName</div>
+                            <div class="small text-muted-2">@(p.IsActive ? "Activo" : "Inactivo") · @(p.HasLogin ? "con acceso al panel" : "sin acceso al panel")</div>
+                        </div>
+                    </div>
+                    <p class="small mb-2"><b>Servicios:</b> @(p.ServiceIds.Count == 0 ? "ninguno" : string.Join(", ", services.Where(s => p.ServiceIds.Contains(s.Id)).Select(s => s.Name)))</p>
+                    <p class="small mb-3"><b>Horario:</b> @(p.WorkingDays == 0 ? "sin horario (no aparece en las reservas)" : $"{p.WorkingDays} días a la semana")</p>
+                    <div class="mt-auto d-flex gap-2">
+                        <button class="btn btn-sm btn-outline-primary" @onclick="() => Edit(p)">Editar</button>
+                        <a class="btn btn-sm btn-outline-secondary" href="panel/configuracion/profesionales/@p.Id/horario">Horario</a>
+                    </div>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@if (editing is not null)
+{
+    <div class="drawer-backdrop" @onclick="() => editing = null"></div>
+    <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="pro-title">
+        <div class="drawer-header">
+            <h2 id="pro-title" class="h5 mb-0">@(editing.Id is null ? "Nuevo profesional" : "Editar profesional")</h2>
+            <button type="button" class="btn-close" aria-label="Cerrar" @onclick="() => editing = null"></button>
+        </div>
+        <form class="drawer-body" @onsubmit="SaveAsync" @onsubmit:preventDefault novalidate>
+            <Notice Message="@formError" IsError="true" />
+            <label class="form-label" for="p-name">Nombre visible</label>
+            <input id="p-name" class="form-control mb-3" @bind="editing.Name" maxlength="80" required />
+            <label class="form-label" for="p-color">Color en la agenda</label>
+            <input id="p-color" type="color" class="form-control form-control-color mb-3" @bind="editing.Color" />
+            <fieldset class="mb-3">
+                <legend class="form-label fs-6">Servicios que presta</legend>
+                @foreach (var s in services)
+                {
+                    <div class="form-check">
+                        <input class="form-check-input" type="checkbox" id="ps-@s.Id" checked="@editing.ServiceIds.Contains(s.Id)" @onchange="e => Toggle(editing.ServiceIds, s.Id, e)" />
+                        <label class="form-check-label" for="ps-@s.Id">@s.Name</label>
+                    </div>
+                }
+            </fieldset>
+            <div class="form-check form-switch mb-4">
+                <input class="form-check-input" type="checkbox" id="p-active" @bind="editing.IsActive" />
+                <label class="form-check-label" for="p-active">Activo (recibe reservas)</label>
+            </div>
+            <button type="submit" class="btn btn-primary w-100" disabled="@saving">@(saving ? "Guardando…" : "Guardar")</button>
+            @if (editing.Id is null)
+            {
+                <p class="small text-muted-2 mt-2">Después de guardarlo, configura su horario para que aparezca en la reserva en línea.</p>
+            }
+        </form>
+    </aside>
+}
+
+@code {
+    private IReadOnlyList<ProfessionalRow>? professionals;
+    private IReadOnlyList<ServiceRow> services = [];
+    private Form? editing;
+    private bool saving;
+    private string? formError;
+    private string? message;
+    private bool isError;
+
+    private sealed class Form
+    {
+        public int? Id { get; set; }
+        public string Name { get; set; } = "";
+        public string Color { get; set; } = "#4F46E5";
+        public bool IsActive { get; set; } = true;
+        public HashSet<int> ServiceIds { get; set; } = [];
+    }
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        services = await Catalog.GetServicesAsync();
+        professionals = await Catalog.GetProfessionalsAsync();
+    }
+
+    private void Edit(ProfessionalRow? p)
+    {
+        formError = null;
+        editing = p is null
+            ? new Form()
+            : new Form { Id = p.Id, Name = p.DisplayName, Color = p.ColorHex, IsActive = p.IsActive, ServiceIds = p.ServiceIds.ToHashSet() };
+    }
+
+    private static void Toggle(HashSet<int> set, int id, ChangeEventArgs e)
+    {
+        if (e.Value is true) set.Add(id); else set.Remove(id);
+    }
+
+    private async Task SaveAsync()
+    {
+        saving = true;
+        var f = editing!;
+        var result = await Catalog.SaveProfessionalAsync(new ProfessionalInput(f.Id, f.Name, f.Color, f.IsActive, f.ServiceIds.ToList()));
+        saving = false;
+        if (result.IsFailure)
+        {
+            formError = result.Error.Message;
+            return;
+        }
+
+        editing = null;
+        isError = false;
+        message = "Profesional guardado.";
+        await LoadAsync();
+    }
+}

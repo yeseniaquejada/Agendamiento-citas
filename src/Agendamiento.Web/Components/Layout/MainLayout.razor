@@ -1,23 +1,25 @@
 @inherits LayoutComponentBase
 
-<div class="page">
-    <div class="sidebar">
-        <NavMenu />
-    </div>
-
-    <main>
-        <div class="top-row px-4">
-            <span class="text-secondary small">Fase 1 · cimientos</span>
+<div class="shell">
+    <aside class="shell-sidebar" aria-label="Menú">
+        <div class="shell-topbar">
+            <a class="shell-brand" href="">Agend<span>a</span>miento</a>
+            <label for="nav-toggle" class="btn btn-sm btn-outline-light" aria-label="Abrir o cerrar el menú">Menú</label>
         </div>
+        <a class="shell-brand d-none d-md-block" href="">Agend<span>a</span>miento</a>
+        <input type="checkbox" id="nav-toggle" class="visually-hidden" />
+        <NavMenu />
+    </aside>
 
-        <article class="content px-4">
+    <main class="shell-main" id="contenido">
+        <div class="shell-content">
             @Body
-        </article>
+        </div>
     </main>
 </div>
 
-<div id="blazor-error-ui" data-nosnippet>
+<div id="blazor-error-ui" data-nosnippet role="alert">
     Ocurrió un error inesperado.
     <a href="." class="reload">Recargar</a>
-    <span class="dismiss">🗙</span>
+    <span class="dismiss" aria-label="Cerrar">🗙</span>
 </div>

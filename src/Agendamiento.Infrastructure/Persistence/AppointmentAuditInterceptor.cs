@@ -55,7 +55,7 @@ public sealed class AppointmentAuditInterceptor(ICurrentUser currentUser, TimePr
                 AppointmentId = appointment.Id,
                 BusinessId = appointment.BusinessId,
                 Action = appointment.Status == AppointmentStatus.Cancelled ? AuditAction.Cancelled : AuditAction.StatusChanged,
-                ActorType = currentUser.UserId is null ? ActorType.System : ActorType.User,
+                ActorType = (context as AppDbContext)?.ActorTypeOverride ?? (currentUser.UserId is null ? ActorType.System : ActorType.User),
                 ActorUserId = currentUser.UserId,
                 Changes = JsonSerializer.Serialize(new { from = status.OriginalValue.ToString(), to = status.CurrentValue.ToString() }),
                 ChangedAt = now,

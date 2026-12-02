@@ -1,0 +1,186 @@
+@using Agendamiento.Application.Abstractions
+@using Agendamiento.Application.Panel
+@using Agendamiento.Domain.Rules
+@inject AgendaService Agenda
+@inject ICurrentUser CurrentUser
+
+<div class="drawer-backdrop" @onclick="OnClose"></div>
+<aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="drawer-header">
+        <h2 id="drawer-title" class="h5 mb-0">Detalle de la cita</h2>
+        <button type="button" class="btn-close" aria-label="Cerrar" @onclick="OnClose"></button>
+    </div>
+    <div class="drawer-body">
+        <Notice Message="@message" IsError="@isError" OnClose="() => message = null" />
+
+        @if (detail is null)
+        {
+            <div class="skeleton mb-2" style="height:1.5rem"></div>
+            <div class="skeleton" style="height:160px"></div>
+        }
+        else
+        {
+            var a = detail.Item;
+            <div class="d-flex justify-content-between align-items-center mb-3">
+                <div>
+                    <div class="fw-bold fs-5">@a.CustomerName</div>
+                    <a href="tel:@a.CustomerPhone">@a.CustomerPhone</a>
+                    @if (!string.IsNullOrEmpty(detail.CustomerEmail))
+                    {
+                        <div class="small">@detail.CustomerEmail</div>
+                    }
+                </div>
+                <StatusBadge Status="a.Status" />
+            </div>
+            <dl class="dl-grid mb-3">
+                <dt>Servicio</dt><dd><span style="color:@a.ServiceColor" aria-hidden="true">●</span> @a.ServiceName</dd>
+                <dt>Profesional</dt><dd>@a.ProfessionalName</dd>
+                <dt>Fecha</dt><dd class="text-capitalize">@Display.LongDate(a.StartsAt)</dd>
+                <dt>Hora</dt><dd>@Display.Time(a.StartsAt) – @Display.Time(a.EndsAt)</dd>
+                <dt>Precio</dt><dd>@(new Money(a.PriceCop))</dd>
+                <dt>Origen</dt><dd>@(a.Source == AppointmentSource.Public ? "Reserva en línea" : "Panel")</dd>
+            </dl>
+            <a class="small" href="panel/clientes/@a.CustomerId">Ver ficha del cliente →</a>
+
+            @if (Transitions(a.Status).Any())
+            {
+                <h3 class="h6 mt-4">Cambiar estado</h3>
+                <div class="d-flex flex-wrap gap-2">
+                    @foreach (var s in Transitions(a.Status))
+                    {
+                        <button class="btn btn-sm @(s == AppointmentStatus.Cancelled ? "btn-outline-danger" : "btn-outline-primary")" disabled="@busy"
+                                @onclick="() => ChangeStatusAsync(s)">@ActionName(s)</button>
+                    }
+                </div>
+            }
+
+            @if (a.Status.OccupiesAgenda())
+            {
+                <h3 class="h6 mt-4">Reprogramar</h3>
+                <div class="row g-2">
+                    <div class="col-6">
+                        <label class="form-label small" for="rs-date">Fecha</label>
+                        <input id="rs-date" type="date" class="form-control form-control-sm" @bind="newDate" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small" for="rs-time">Hora</label>
+                        <input id="rs-time" type="time" step="300" class="form-control form-control-sm" @bind="newTime" />
+                    </div>
+                    @if (CurrentUser.IsAdmin)
+                    {
+                        <div class="col-12">
+                            <label class="form-label small" for="rs-pro">Profesional</label>
+                            <select id="rs-pro" class="form-select form-select-sm" @bind="newProfessionalId">
+                                @foreach (var p in Professionals.Where(p => p.IsActive))
+                                {
+                                    <option value="@p.Id">@p.Name</option>
+                                }
+                            </select>
+                        </div>
+                    }
+                </div>
+                <button class="btn btn-sm btn-primary mt-2" disabled="@busy" @onclick="RescheduleAsync">Mover cita</button>
+            }
+
+            <h3 class="h6 mt-4">Historial</h3>
+            <ol class="list-unstyled small mb-0">
+                @foreach (var h in detail.History)
+                {
+                    <li class="mb-1"><span class="text-muted-2">@h.ChangedAt.ToOffset(a.StartsAt.Offset).ToString("d MMM h:mm tt", Display.Culture)</span> · @HistoryText(h)</li>
+                }
+            </ol>
+        }
+    </div>
+</aside>
+
+@code {
+    [Parameter, EditorRequired] public long AppointmentId { get; set; }
+
+    [Parameter] public IReadOnlyList<AgendaResource> Professionals { get; set; } = [];
+
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    private AppointmentDetail? detail;
+    private string? message;
+    private bool isError;
+    private bool busy;
+    private DateOnly newDate;
+    private TimeOnly newTime;
+    private int newProfessionalId;
+
+    protected override async Task OnParametersSetAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        var result = await Agenda.GetDetailAsync(AppointmentId);
+        if (result.IsFailure)
+        {
+            Show(result);
+            return;
+        }
+
+        detail = result.Value;
+        newDate = DateOnly.FromDateTime(detail.Item.StartsAt.DateTime);
+        newTime = TimeOnly.FromDateTime(detail.Item.StartsAt.DateTime);
+        newProfessionalId = detail.Item.ProfessionalId;
+    }
+
+    private async Task ChangeStatusAsync(AppointmentStatus status)
+    {
+        busy = true;
+        var result = await Agenda.ChangeStatusAsync(AppointmentId, status);
+        busy = false;
+        Show(result, $"Cita marcada como {Display.Status(status).ToLowerInvariant()}.");
+        await AfterChangeAsync(result);
+    }
+
+    private async Task RescheduleAsync()
+    {
+        busy = true;
+        var start = new DateTimeOffset(newDate.ToDateTime(newTime), detail!.Item.StartsAt.Offset);
+        var result = await Agenda.RescheduleAsync(AppointmentId, start, CurrentUser.IsAdmin ? newProfessionalId : null);
+        busy = false;
+        Show(result, "Cita reprogramada.");
+        await AfterChangeAsync(result);
+    }
+
+    private async Task AfterChangeAsync(Result result)
+    {
+        if (result.IsSuccess)
+        {
+            await LoadAsync();
+            await OnChanged.InvokeAsync();
+        }
+    }
+
+    private void Show(Result result, string? success = null)
+    {
+        isError = result.IsFailure;
+        message = result.IsSuccess ? success : result.Error.Message;
+    }
+
+    private static IEnumerable<AppointmentStatus> Transitions(AppointmentStatus from) =>
+        Enum.GetValues<AppointmentStatus>().Where(to => AppointmentStatusRules.CanTransition(from, to));
+
+    private static string ActionName(AppointmentStatus s) => s switch
+    {
+        AppointmentStatus.Confirmed => "Confirmar",
+        AppointmentStatus.Completed => "Marcar atendida",
+        AppointmentStatus.NoShow => "No asistió",
+        AppointmentStatus.Cancelled => "Cancelar",
+        _ => Display.Status(s),
+    };
+
+    private static string HistoryText(AuditEntry h) => (h.Action, h.ActorType) switch
+    {
+        (AuditAction.Created, ActorType.CustomerToken) => "Reservada en línea por el cliente",
+        (AuditAction.Created, _) => "Creada desde el panel",
+        (AuditAction.Rescheduled, ActorType.CustomerToken) => "Reprogramada por el cliente",
+        (AuditAction.Rescheduled, _) => "Reprogramada desde el panel",
+        (AuditAction.Cancelled, ActorType.CustomerToken) => "Cancelada por el cliente",
+        (AuditAction.Cancelled, _) => "Cancelada desde el panel",
+        _ => "Cambio de estado",
+    };
+}

@@ -1,0 +1,18 @@
+<div class="d-flex gap-2 align-items-center mb-1">
+    <label class="visually-hidden" for="@($"{_id}-s")">Inicio de @Kind</label>
+    <input id="@($"{_id}-s")" type="time" step="300" class="form-control form-control-sm" style="max-width:8rem" @bind="Window.Start" />
+    <span aria-hidden="true">–</span>
+    <label class="visually-hidden" for="@($"{_id}-e")">Fin de @Kind</label>
+    <input id="@($"{_id}-e")" type="time" step="300" class="form-control form-control-sm" style="max-width:8rem" @bind="Window.End" />
+    <button type="button" class="btn btn-sm btn-outline-danger" aria-label="Quitar @Kind" @onclick="OnRemove">✕</button>
+</div>
+
+@code {
+    private readonly string _id = "w" + Guid.NewGuid().ToString("N")[..8];
+
+    [Parameter, EditorRequired] public Schedule.Row Window { get; set; } = default!;
+
+    [Parameter] public string Kind { get; set; } = "";
+
+    [Parameter] public EventCallback OnRemove { get; set; }
+}

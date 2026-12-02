@@ -26,6 +26,10 @@ public class Result
 
     public Error Error { get; }
 
+#pragma warning disable CA2225 // Named alternative is Result.Failure(error).
+    public static implicit operator Result(Error error) => Failure(error);
+#pragma warning restore CA2225
+
     public static Result Success() => new(true, Error.None);
 
     public static Result Failure(Error error) => new(false, error);
@@ -47,5 +51,7 @@ public sealed class Result<T> : Result
 
 #pragma warning disable CA2225, CA1000 // Named alternative is Result.Failure<T>(error).
     public static implicit operator Result<T>(Error error) => Failure<T>(error);
+
+    public static implicit operator Result<T>(T value) => Success(value);
 #pragma warning restore CA2225, CA1000
 }
