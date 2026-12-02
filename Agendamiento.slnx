@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Agendamiento.Application/Agendamiento.Application.csproj" />
+    <Project Path="src/Agendamiento.Domain/Agendamiento.Domain.csproj" />
+    <Project Path="src/Agendamiento.Infrastructure/Agendamiento.Infrastructure.csproj" />
+    <Project Path="src/Agendamiento.Web/Agendamiento.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Agendamiento.Application.Tests/Agendamiento.Application.Tests.csproj" />
+    <Project Path="tests/Agendamiento.Domain.Tests/Agendamiento.Domain.Tests.csproj" />
+    <Project Path="tests/Agendamiento.IntegrationTests/Agendamiento.IntegrationTests.csproj" />
+  </Folder>
+</Solution>

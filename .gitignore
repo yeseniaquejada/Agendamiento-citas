@@ -1,0 +1,16 @@
+## .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+.idea/
+TestResults/
+*.trx
+
+## Local data and secrets
+*.db
+*.db-shm
+*.db-wal
+.env
